@@ -1,5 +1,60 @@
 # 更新日志
 
+## v1.2.4（2026-11-24）
+
+- 修复配置生成器重置表单时仍引用已删除的 `schTries` / `schRotate` 控件，避免重置操作触发空元素访问。
+- 补充配置生成器重置回归；全套 63 项离线测试通过。
+- 登录、Token 续期、签到、积分监控和设备证明逻辑均未变更。
+
+## v1.2.3（2026-11-24）
+
+- 移除 Windows 配置生成器中的 `CLAIM_TRIES` 与 `TRAE_ROTATE` 旧入口，避免生成已经不再使用的调度字段。
+- 明确 9074 固定单发冷却：本轮不再重试，下一轮使用新的临时 16 位设备号补签。
+- 保持登录、Token 续期、积分监控和设备证明逻辑不变。
+
+## v1.2.2（2026-11-24）
+
+- 将 9074 单发回归测试改为捕获输出，避免 Windows GBK 控制台在测试中触发 `UnicodeEncodeError`。
+- 补充 `TRAE_ROTATE` / `CLAIM_TRIES` 已移除的变更说明；业务脚本与 v1.2.1 相同。
+
+## v1.2.1（2026-11-24）
+
+- 签到链路改为每轮生成新的 16 位数字设备号，`status → claim → status` 三次请求复用同一个临时号。
+- 签到请求体改为 `{}`，不再发送旧的 `req_source` 字段。
+- 登录、Token 续期和设备证明继续使用账号绑定的真实 `deviceId`、`realDeviceId`、设备密钥与 `machineId`，不把临时签到号写回账号。
+- 9074 继续按账号冷却处理，不再切换到真实设备号重签；下一轮自动使用新的临时设备号补签。
+- 删除 `TRAE_ROTATE` / `CLAIM_TRIES` 的配置生成入口与文档，9074 固定单发即止，不再提供加次数硬轰的开关。
+- 新增回归测试覆盖临时号格式、同轮复用、请求体为空、下一轮换号、登录设备不被覆盖。
+- 同步 README 与脚本帮助中的设备号、9074 和请求体说明。
+
+## v1.2.0（2026-11-19）
+
+- 新增可选 Telegram Bot 推送：配置 `TG_BOT_TOKEN` 与 `TG_CHAT_ID` 后，签到和积分报告会同时推送到 Telegram；任一变量为空时自动跳过。
+- 单条消息按 4000 字符截断，保留 Telegram 4096 字符上限余量；关闭网页预览，使用纯文本发送。
+- 推送异常只打印异常类型，不打印请求 URL 或 bot token；新增未配置、成功、失败和敏感信息不泄露回归测试。
+- GitHub Actions 工作流透传 `TG_BOT_TOKEN` / `TG_CHAT_ID` 两个 Secrets。
+- 来源：吸收外部 PR #15 的 Telegram 通知思路，并由维护者补齐测试、文档与发布流程。
+
+## v1.1.0（2026-11-13）
+
+- 新增 `TRAE_CONFIG` 统一 JSON 配置层：签到与积分监控脚本都可从单变量读取账号、设备、推送和调度配置，同时继续兼容原有环境变量。
+- 新增 Windows「配置生成器」：支持读取本机 Trae 凭据、导入旧配置、生成 `TRAE_CONFIG`，并保留账号级设备证明、`realDeviceId`、`icubeAuth` 和 `storagePath` 字段。
+- `refreshToken-only` 账号现在可直接加载，并在首次运行时走原有自动换 AT 流程；签到脚本的续期设备证明和积分监控均优先使用账号级 `realDeviceId`。
+- 安全加固：配置适配日志只输出变量名，不输出凭据值或前缀；Windows GBK 控制台不再因新日志崩溃。
+- 配置页下载敏感 JSON 需要二次确认，清空表单同步清空导入框、账号、设备名称/型号/品牌和旧凭据。
+- 本地 relay 增加 Host/Origin/Referer 校验、`X-Frame-Options: DENY`、CSP `frame-ancestors 'none'`、一次性提取令牌和多标签页租约；跨站 iframe 无法触发凭据提取或关闭中继。
+- Windows 重复启动复用同一实例；端口探测移除 `SO_REUSEADDR`，HTTP server 使用原子 bind，避免被已有监听器误导。
+- 启动 VBS 改为可审阅的 ASCII + CRLF 文本，并在 `.gitattributes` 中固定文本属性。
+- 测试：新增配置层、GBK、导入导出、relay 生命周期、iframe、双标签、端口占用和 Windows 启动回归；`55` 项测试及子测试通过，Python/Node 语法、敏感扫描与 `git diff --check` 通过。
+- 说明：本轮未调用真实 Trae 刷新或签到接口，未读取真实 Trae storage，未包含账号、Token 或设备凭据。
+
+## v1.0.9（2026-11-04）
+
+- 修复：签到状态解析只读取 `credits`。当服务端返回 `credits=0`、`extra_credits>0` 时，本地会把本次签到积分误显示为 0。
+- 行为：新增统一的 `reward_credits()` 解析入口；`credits > 0` 时使用 `credits`，否则使用正的 `extra_credits`。两个字段是并列分量，绝不相加；缺失、字符串、布尔和负数等异常值不会进入展示。
+- 测试：新增 7 项离线回归，覆盖 `credits > 0`、`credits=0 + extra_credits>0`、两者并存、缺失/字符串/负数异常、状态查询及报告路径；测试总数 23 项，`py_compile`、`unittest`、`git diff --check` 通过。
+- 说明：本轮未使用真实账号，未发送真实签到请求。
+
 ## v1.0.8（2026-10-27）
 
 - 修复：**`TRAE_BATCH=<数字>` 必崩** —— `pick_batch()` 在非早窗时段取用了从未定义的 `size`，只要把 `TRAE_BATCH` 设成 `1` / `2` / 任意数字，且当前不在早窗时段，整轮签到直接 `NameError` 退出。
