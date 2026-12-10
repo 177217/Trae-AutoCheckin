@@ -1,5 +1,24 @@
 # 更新日志
 
+## v1.3.0（2026-12-10）
+
+- 新增：**方糖（Server酱）微信推送**，与既有企业微信 / PushPlus / Telegram 并列，配了哪个推哪个。
+  - SendKey 以 `sctp` 开头的走方糖专属通道 `https://{uid}.push.ft07.com/send/{key}.send`（uid 取 `sctp` 与 `t` 之间的数字），
+    其余走 Server酱 Turbo `https://sctapi.ftqq.com/{key}.send`；
+  - `title` 不允许换行，发送前压成单行；`desp` 正文原样发，超 30000 字截断并注明；
+  - 签到侧与签到请求共用强制直连的 `_opener`，不吃系统代理；接口返回 `code == 0` 才算推送成功。
+- 新增 `SERVERCHAN_NOTIFY` 推送策略（默认 `change`）：方糖免费额度每天 5 条，而脚本靠小时级 cron 补签，
+  若每轮一条，额度上午就会打光。现在默认「当天第一条汇总必推，之后只推有新签成功 / 硬失败的轮次」，
+  「今天已推过」记在 `.trae_checkin_state.json` 的 `pushed` 字段里、跨天自动清空；
+  `always` 每轮都推，`fail` 只在失败时推，`0` 关闭方糖（不影响其它渠道）。
+- `trae_credit_monitor.py`：积分汇总同样支持方糖，并按同一套策略节流（每天一条余额 + 失败补推，
+  状态记在 `.trae_monitor_push.json`，已加入 `.gitignore`）；企业微信没配时也会照常推方糖（此前没配 webhook 就完全不推）。
+- 工作流：`.github/workflows/daily.yml` 增加 `SERVERCHAN_SENDKEY` Secret。
+- 文档：README 补充「方糖推送怎么配」、变量表两行与版本号；多语言 README 未同步本次新增变量。
+- 测试：新增 27 项离线回归测试（URL 推导、未配置跳过、标题压行、正文截断、失败与异常分支、`push()` 接线、
+  两个脚本的推送策略各分支、`pushed` 落盘、监控无 webhook 也推），全套 90 项通过。
+- 说明：登录、Token 续期、签到与积分查询逻辑均未改动；本轮未使用真实账号。
+
 ## v1.2.4（2026-11-24）
 
 - 修复配置生成器重置表单时仍引用已删除的 `schTries` / `schRotate` 控件，避免重置操作触发空元素访问。

@@ -4,15 +4,15 @@
 
 # 🤖 Trae AutoCheckin
 
-**Trae 每日自动签到与积分监控 · 零依赖 · 多账号 · 企业微信 / PushPlus / Telegram 推送**
+**Trae 每日自动签到与积分监控 · 零依赖 · 多账号 · 企业微信 / PushPlus / Telegram / 方糖 推送**
 
-> 当前版本：**v1.2.4**（2026-11-24） · 认证方式：refreshToken / accessToken / 设备证明
+> 当前版本：**v1.3.0**（2026-12-10） · 认证方式：refreshToken / accessToken / 设备证明
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 9074 冷却 · Token 轮换 · 多账号 · 积分监控 · 配置生成器 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.2.4-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.4" />
+<img src="https://img.shields.io/badge/Version-v1.3.0-2ea44f?style=for-the-badge&logo=github" alt="Version v1.3.0" />
 <img src="https://img.shields.io/github/stars/L0NE-6/Trae-AutoCheckin?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -51,7 +51,7 @@
 
 | 维度 | 说明 |
 | :--- | :--- |
-| **做什么** | 多账号 Trae 每日签到、每轮临时设备号、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram 推送。 |
+| **做什么** | 多账号 Trae 每日签到、每轮临时设备号、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram / 方糖 推送。 |
 | **输入** | 推荐 `TRAE_ACCOUNTS`；新版续期还需要设备 ECDSA 密钥与设备号。 |
 | **输出** | 分账号签到结果、积分余额/用量、Token 轮换缓存和可选多渠道推送。 |
 | **部署** | 青龙面板、本地定时任务、GitHub Actions。 |
@@ -333,7 +333,7 @@ ql repo "https://github.com/L0NE-6/Trae-AutoCheckin.git" "trae_checkin.py|trae_c
 
 **③ 添加环境变量**
 
-在「环境变量」里添加 `TRAE_ACCOUNTS` 和 `QYWX_TOKEN`。
+在「环境变量」里添加 `TRAE_ACCOUNTS`，再按需添加推送变量（`QYWX_TOKEN` / `PLUSPLUS_TOKEN` / `TG_BOT_TOKEN` + `TG_CHAT_ID` / `SERVERCHAN_SENDKEY`）。
 
 **④ 新建签到任务**
 
@@ -352,6 +352,7 @@ python /ql/data/scripts/trae_credit_monitor.py
 ```bash
 export TRAE_ACCOUNTS='[{"accessToken":"...","refreshToken":"...","uid":"账号1"},...]'
 export QYWX_TOKEN="你的企业微信机器人 key"  # 可选
+export SERVERCHAN_SENDKEY="你的方糖 SendKey"  # 可选
 
 python trae_checkin.py          # 签到
 python trae_credit_monitor.py   # 查积分
@@ -366,7 +367,7 @@ python trae_credit_monitor.py   # 查积分
    - `TRAE_ACCOUNTS`（推荐）或旧版 `TRAE_REFRESH_TOKEN`；
    - `TRAE_DEVICE_KEY_PEM` / `TRAE_DEVICE_PUB_PEM` / `TRAE_MACHINE_ID` / `TRAE_DEVICE_ID`（新版续期必需）；
    - `TRAE_CACHE_KEY`（必填）：自己生成一个足够长的随机字符串，用于加密轮换 token 缓存；
-   - `QYWX_TOKEN` / `PLUSPLUS_TOKEN` / `TG_BOT_TOKEN` + `TG_CHAT_ID`（可选）。
+   - `QYWX_TOKEN` / `PLUSPLUS_TOKEN` / `TG_BOT_TOKEN` + `TG_CHAT_ID` / `SERVERCHAN_SENDKEY`（可选）。
 3. 打开 `.github/workflows/daily.yml`，取消 `schedule` 两行注释（默认北京时间 00:23 运行）；
 4. 先手动执行一次 workflow，确认签到成功；之后每天自动运行。
 
@@ -484,11 +485,30 @@ python trae_get_token.py
 | `PLUSPLUS_TOKEN` / `PLUSHPLUS_TOKEN` / `PUSHPLUS_TOKEN` | ➖ | PushPlus token（任选其一，优先识别 `PLUSPLUS_TOKEN`） |
 | `TG_BOT_TOKEN` | ➖ | Telegram Bot token（由 `@BotFather` 获取） |
 | `TG_CHAT_ID` | ➖ | Telegram 接收消息的 chat id；与 `TG_BOT_TOKEN` 同时填写才推送 |
+| `SERVERCHAN_SENDKEY` | ➖ | 方糖（Server酱）SendKey：https://sct.ftqq.com ，`sctp` 开头的自动走方糖专属域名 |
+| `SERVERCHAN_NOTIFY` | ➖ | 方糖推送策略，默认 `change`：签到脚本「当天第一条必推、之后只推有变化」，监控脚本「每天一条 + 失败时补推」；`always` 每轮都推、`fail` 只在失败时推、`0` 关闭 |
 
 > 💡 兼容旧命名：`WECHAT_WEBHOOK` 与 `QYWX_TOKEN` 都能识别。
 
 > 🔐 **两个 token 不要混用**：`TRAE_ACCESS_TOKEN`（`eyJ...` 长 JWT）与 `TRAE_REFRESH_TOKEN`（`xxx=.18dxxx`）是不同凭证。
 > 单账号推荐只填 `TRAE_REFRESH_TOKEN`；两个填成一样、或者填反，脚本会在启动时明确报错。
+
+### 📤 方糖（Server酱）推送怎么配
+
+推送渠道互相独立，**配了哪个推哪个**，都不配就只打印日志、不影响签到。
+
+1. 打开 https://sct.ftqq.com ，微信扫码登录；
+2. 「SendKey」页复制那串 Key（`sctp` 开头的是方糖通道，其它是 Server酱 Turbo 通道）；
+3. 填进环境变量 `SERVERCHAN_SENDKEY`（GitHub Actions 则加到 Secrets）。
+
+脚本会按 SendKey 前缀自动选域名：`sctp1234tAbCd…` → `https://1234.push.ft07.com/send/sctp1234tAbCd….send`，
+其余 → `https://sctapi.ftqq.com/<key>.send`；标题里的换行会先压成单行，正文原样发（支持 Markdown）。
+
+> ⚠️ 免费额度**每天 5 条**，而签到脚本靠小时级 cron 补签，所以方糖默认按 `SERVERCHAN_NOTIFY=change` 节流：
+> **当天第一条汇总必推**，之后只有「新签成功」或「失败 / 鉴权失败 / 未开放」的轮次才推，纯「已签跳过 / 冷却中」不推。
+> 积分监控同样节流：每天推一条余额，之后仅在有账号查询失败时补推（状态记在 `.trae_monitor_push.json`）。
+> 想恢复每轮都推，设 `SERVERCHAN_NOTIFY=always`（一天只跑一两次才建议）；设 `0` 可关闭方糖。
+> 企业微信 / PushPlus / Telegram 不受该策略影响，仍然每轮都发。
 
 ---
 ### 🎛️ 运行模式
@@ -561,7 +581,7 @@ python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py tr
 - 🧮 **签到积分不叠加** — 展示值优先取正的 `credits`；否则取正的 `extra_credits`，两者绝不相加
 - 📱 **设备分离** — 登录 / 续期使用真实设备证明，签到每轮新建 16 位数字设备号
 - 📦 **积分包到期** — 积分监控可读取积分包额度/用量，跳过耗尽包并提示最早到期包
-- 📤 **多渠道推送** — 签到 / 积分结果推送到企业微信、PushPlus 或 Telegram
+- 📤 **多渠道推送** — 签到 / 积分结果推送到企业微信、PushPlus、Telegram 或方糖（Server酱）
 - 🌐 **网页登录** — 真浏览器走官网 OAuth 拿 Token，验证码/滑块都在浏览器里完成
 - 🎨 **美观日志** — 带图标与分区的执行日志，状态一目了然
 
@@ -601,7 +621,7 @@ Trae-AutoCheckin/
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.2.4`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
+当前标签为 `v1.3.0`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
 
 ---
 

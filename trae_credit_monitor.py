@@ -3,7 +3,7 @@
 """
 Trae CreditMonitor · Trae 积分余额监控
 ────────────────────────────────────────────────────────────
-只读脚本：查询每个账号的积分「已用 / 剩余」，推送到企业微信机器人。
+只读脚本：查询每个账号的积分「已用 / 剩余」，推送到企业微信机器人 / 方糖。
 与 Trae AutoCheckin 共用同一份 token 缓存，绝不触发签到。
 
 ✨ 特性
@@ -12,12 +12,16 @@ Trae CreditMonitor · Trae 积分余额监控
   • Token 缓存 与签到脚本共用缓存，复用未过期的 accessToken
   • 链式续期   refreshToken 轮换时自动回写最新值，长期不失效
   • 多账号     与签到脚本共用 TRAE_ACCOUNTS，也兼容 TRAE_REFRESH_TOKEN[_N]
-  • 微信推送   已用 / 剩余积分一目了然
+  • 微信推送   已用 / 剩余积分一目了然（企业微信机器人 / 方糖 Server酱）
 
 📦 环境变量
 TRAE_ACCOUNTS            多账号 JSON 数组（推荐，与签到脚本共用同一个变量）
 TRAE_REFRESH_TOKEN       旧部署兼容：refreshToken（也支持 _2~_N 后缀多账号）
 QYWX_TOKEN               企业微信机器人 key（可选，也兼容 WECHAT_WEBHOOK）
+SERVERCHAN_SENDKEY       方糖（Server酱）SendKey（可选）：https://sct.ftqq.com
+SERVERCHAN_NOTIFY        方糖推送策略（可选，默认 change）
+                         change → 每天第一条必推，之后仅在有账号查询失败时推
+                         always → 每轮都推；fail → 仅失败时推；0 → 关闭方糖
 TRAE_TOKEN_CACHE         缓存文件路径（可选，默认 /ql/data/config/ 或脚本同目录）
 TRAE_ACCOUNT_DIR         账号 JSON 所在目录（可选，用于回写轮换后的 refreshToken）
 TRAE_DEVICE_KEY_PEM      设备 ECDSA 私钥（新版续期必需，trae_get_token.py --export-keys 导出）
@@ -50,7 +54,8 @@ TRAE_DEVICE_ID           设备号（16 位，与上面三个配套）
 ────────────────────────────────────────────────────────────
 """
 
-import base64, datetime, hashlib, json, os, platform, sys, time, urllib.request, urllib.error
+import base64, datetime, hashlib, json, os, platform, re, sys, time
+import urllib.error, urllib.parse, urllib.request
 
 
 # ══════════════════ TRAE_CONFIG 统一适配层 ══════════════════
@@ -732,6 +737,81 @@ def bj():
     return bj_now().strftime('%Y-%m-%d %H:%M:%S')
 
 
+def serverchan_url(key):
+    """由 SendKey 推出推送地址：sctp 开头走方糖专属域名，其余走 Server酱 Turbo。"""
+    if key.startswith('sctp'):
+        uid = re.sub(r'^sctp(\d+)t.*$', r'\1', key)
+        return 'https://%s.push.ft07.com/send/%s.send' % (uid, key)
+    return 'https://sctapi.ftqq.com/%s.send' % key
+
+
+def notify_serverchan(title, text):
+    """方糖（Server酱）微信推送；未配置 SERVERCHAN_SENDKEY 则跳过，返回是否发送成功。
+
+    · title 不允许换行，先压成单行；desp 支持 Markdown，原样发
+    · 免费额度每天 5 条，所以由 should_push_serverchan 决定这一轮推不推
+    """
+    key = (os.environ.get('SERVERCHAN_SENDKEY') or '').strip()
+    if not key:
+        return False
+    title = re.sub(r'[\r\n]+', ' ', title).strip()
+    if len(text) > 30000:
+        text = text[:30000] + '\n...(内容过长已截断)'
+    body = urllib.parse.urlencode({'title': title, 'desp': text}).encode('utf-8')
+    try:
+        req = urllib.request.Request(serverchan_url(key), data=body, method='POST',
+                                     headers={'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8'})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.loads(r.read().decode('utf-8', 'replace'))
+        if d.get('code') == 0:
+            print('📤 方糖推送成功')
+            return True
+        print('📤 方糖推送失败: %s' % str(d.get('message') or d.get('info') or '')[:80])
+    except Exception as e:
+        print('📤 方糖推送异常: %s' % str(e)[:80])
+    return False
+
+
+# ══════════════════ 方糖推送节流 ══════════════════
+# 免费额度每天 5 条，而监控按小时跑，照搬「每轮一条」上午就打光额度。
+PUSH_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.trae_monitor_push.json')
+
+
+def _last_push_date():
+    try:
+        with open(PUSH_STATE_FILE, encoding='utf-8') as fh:
+            return str(json.load(fh).get('date') or '')
+    except Exception:
+        return ''
+
+
+def _mark_push_date():
+    try:
+        with open(PUSH_STATE_FILE, 'w', encoding='utf-8') as fh:
+            json.dump({'date': bj_now().strftime('%Y-%m-%d'), 'at': bj()}, fh,
+                      ensure_ascii=False, indent=2)
+    except Exception as e:
+        print('📤 方糖推送状态写入失败: %s' % e)
+
+
+def should_push_serverchan(fail_n):
+    """方糖这一轮要不要推（企业微信不受影响，照旧每轮都发）。
+
+      · change（默认） 今天还没推过 → 推；之后仅当有账号查询失败才推
+      · always        每次都推
+      · fail          仅在有账号查询失败时推
+      · 0 / off       完全关闭方糖
+    """
+    policy = (os.environ.get('SERVERCHAN_NOTIFY') or 'change').strip().lower()
+    if policy in ('0', 'off', 'false', 'no', 'none'):
+        return False
+    if policy == 'always':
+        return True
+    if policy == 'fail':
+        return fail_n > 0
+    return _last_push_date() != bj_now().strftime('%Y-%m-%d') or fail_n > 0
+
+
 # ══════════════════ 账号选择 ══════════════════
 def load_accounts():
     """优先读 TRAE_ACCOUNTS（与签到脚本共用同一个变量），否则退回旧变量。"""
@@ -824,9 +904,12 @@ def main():
         if i < len(accts) - 1:
             time.sleep(3)
     save_cache(cache)
-    if webhook and (ok or fail):
-        st = notify(webhook, '\n'.join(out))
-        print('📤 推送状态:', st)
+    if ok or fail:
+        text = '\n'.join(out)
+        if webhook:
+            print('📤 推送状态:', notify(webhook, text))
+        if should_push_serverchan(len(fail)) and notify_serverchan('📊 Trae 积分监控', text):
+            _mark_push_date()
     hard = [n for n in fail if '凭证续期失败' in n]
     if hard:
         sys.exit(1)

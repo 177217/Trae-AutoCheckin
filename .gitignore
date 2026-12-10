@@ -4,6 +4,8 @@
 trae_token_cache.json
 .trae_checkin_state.json
 trae_checkin_state.json
+.trae_monitor_push.json
+trae_monitor_push.json
 .trae_device_ids.json
 trae_device_ids.json
 .trae_token.json

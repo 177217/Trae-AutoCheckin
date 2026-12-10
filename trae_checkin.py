@@ -4,7 +4,7 @@
 Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
 ────────────────────────────────────────────────────────────
 一个零依赖的 Trae 积分签到脚本：缓存 token、自动续期、多账号轮签、
-当日去重、限流熔断，签到结果推送到企业微信 / PushPlus / Telegram。
+当日去重、限流熔断，签到结果推送到企业微信 / PushPlus / Telegram / 方糖（Server酱）。
 
 ✨ 特性
   • 零依赖     仅用 Python 标准库，无需 pip 安装（解密桌面端凭据时才需 cryptography）
@@ -17,7 +17,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   • 抗 9074    签到请求体为 `{}`，每轮新设备号避免长期复用同一设备指纹
   • 失败让路   本轮没签成的交给下一轮 cron 补签，不硬轰、不拖其它账号下水
   • 积分余额   签到后用 entitlement 接口查真实余额，推送里直接给数字
-  • 多路推送   企业微信群机器人 / PushPlus / Telegram，多账号结果一目了然
+  • 多路推送   企业微信群机器人 / PushPlus / Telegram / 方糖（Server酱），配了哪个推哪个
 
 🛡 抗 9074 限流要点
   • 强制直连，不走系统代理 / Clash —— 多账号共用一个出口 IP 最容易触发限流
@@ -63,6 +63,13 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   PLUSPLUS_TOKEN           PushPlus token（可选；兼容 PLUSHPLUS_TOKEN / PUSHPLUS_TOKEN）
   TG_BOT_TOKEN             Telegram Bot token（可选，由 @BotFather 获取）
   TG_CHAT_ID               Telegram chat id（可选；与 TG_BOT_TOKEN 同时填写才推送）
+  SERVERCHAN_SENDKEY       方糖（Server酱）SendKey（可选）：https://sct.ftqq.com
+                           sctp 开头的是「方糖」专属通道，脚本自动切到 {uid}.push.ft07.com
+  SERVERCHAN_NOTIFY        方糖推送策略（可选，默认 change）
+                           change → 当天第一条汇总必推，之后只推有新签成功 / 硬失败的轮次
+                           always → 每轮都推（适合一天只跑一两次的部署）
+                           fail   → 仅本轮有失败 / 鉴权失败 / 未开放时推
+                           0      → 关闭方糖（其余渠道不受影响）
 
   TRAE_ACCOUNTS 每个账号对象支持的字段：
     accessToken / refreshToken  明文 token（可只给 refreshToken，脚本自动换取）
@@ -96,7 +103,8 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
 ────────────────────────────────────────────────────────────
 """
 
-import base64, glob, hashlib, json, os, platform, random, re, secrets, sys, time, urllib.request, urllib.error
+import base64, glob, hashlib, json, os, platform, random, re, secrets, sys, time
+import urllib.error, urllib.parse, urllib.request
 
 
 # ══════════════════ TRAE_CONFIG 统一适配层 ══════════════════
@@ -491,6 +499,17 @@ def load_state():
 def mark_done(key, info):
     st = load_state()
     st['done'][str(key)] = info
+    try:
+        with open(STATE_FILE, 'w', encoding='utf-8') as fh:
+            json.dump(st, fh, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print('⚠️  [状态] 写入失败:', e)
+
+
+def mark_pushed():
+    """记下「今天已经推过方糖」——免费额度每天 5 条，别让补签轮次把额度刷光。"""
+    st = load_state()
+    st['pushed'] = bj()
     try:
         with open(STATE_FILE, 'w', encoding='utf-8') as fh:
             json.dump(st, fh, ensure_ascii=False, indent=2)
@@ -1366,10 +1385,81 @@ def notify_telegram(title, text):
         return False
 
 
-def push(title, text):
+def serverchan_url(key):
+    """由 SendKey 推出推送地址。
+
+    · sctp 开头的是「方糖」专属通道：https://{uid}.push.ft07.com/send/{key}.send
+      （uid 取 sctp 与 t 之间那串数字，如 sctp1234tAbCd → 1234）
+    · 其余是 Server酱 Turbo：https://sctapi.ftqq.com/{key}.send
+    """
+    if key.startswith('sctp'):
+        uid = re.sub(r'^sctp(\d+)t.*$', r'\1', key)
+        return 'https://%s.push.ft07.com/send/%s.send' % (uid, key)
+    return 'https://sctapi.ftqq.com/%s.send' % key
+
+
+def notify_serverchan(title, content):
+    """方糖（Server酱）微信推送；未配置 SERVERCHAN_SENDKEY 则跳过，返回是否发送成功。
+
+    · title 不允许换行，先压成单行；desp 支持 Markdown，原样发
+    · 免费额度每天 5 条，所以只在收尾汇总推一条，别挪进账号循环里
+    · 走 _opener 强制直连，与签到请求同一条链路（不吃系统代理）
+    """
+    key = (os.getenv('SERVERCHAN_SENDKEY') or '').strip()
+    if not key:
+        return False
+    title = re.sub(r'[\r\n]+', ' ', title).strip()
+    if len(content) > 30000:
+        content = content[:30000] + '\n...(内容过长已截断)'
+    body = urllib.parse.urlencode({'title': title, 'desp': content}).encode('utf-8')
+    try:
+        req = urllib.request.Request(serverchan_url(key), data=body, method='POST',
+                                     headers={'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
+                                              'User-Agent': UA})
+        with _opener.open(req, timeout=20) as resp:
+            d = json.loads(resp.read().decode('utf-8', 'replace'))
+        if d.get('code') == 0:
+            print('✅ [方糖] 推送成功')
+            return True
+        print('❌ [方糖] 推送失败: %s' % str(d.get('message') or d.get('info') or '')[:80])
+    except Exception as e:
+        print('❌ [方糖] 推送异常: %s' % str(e)[:80])
+    return False
+
+
+def should_push_serverchan(ok_n, hard_n):
+    """方糖这一轮要不要推。
+
+    免费额度每天只有 5 条，而本脚本靠每小时 cron 补签，一轮一条上午就会打光，
+    所以默认「当天第一条汇总必推，之后只推有变化的轮次」：
+      · change（默认） 今天还没推过 → 推；之后仅当本轮有新签成功或硬失败才推
+      · always        每次都推（适合一天只跑一两次的部署）
+      · fail          仅本轮有失败 / 鉴权失败 / 未开放时推
+      · 0 / off       完全关闭方糖（其余渠道不受影响）
+    """
+    policy = (os.getenv('SERVERCHAN_NOTIFY') or 'change').strip().lower()
+    if policy in ('0', 'off', 'false', 'no', 'none'):
+        return False
+    if policy == 'always':
+        return True
+    if policy == 'fail':
+        return hard_n > 0
+    if not load_state().get('pushed'):
+        return True
+    return ok_n > 0 or hard_n > 0
+
+
+def push(title, text, serverchan=True):
+    """本轮汇总推送：企业微信 / PushPlus / Telegram 每次都发，方糖受当日额度节流。
+
+    返回方糖是否真的推送成功，供 main 记「今天已推过」。
+    """
     notify(text, title)
     notify_pushplus(title, text)
     notify_telegram(title, text)
+    if not serverchan:
+        return False
+    return notify_serverchan(title, text)
 
 
 # ══════════════════ 单个账号处理 ══════════════════
@@ -1590,7 +1680,9 @@ def main():
     # 逐账号明细也打到终端：只看汇总框时「失败 1」看不出原因，排障必须先能看到它
     for r in results:
         print('%s [%s] %s：%s' % (r['icon'], r['status'], r['name'], r['detail']))
-    push('🤖 Trae SOLO 多账号签到', '\n'.join(out))
+    if push('🤖 Trae SOLO 多账号签到', '\n'.join(out),
+            should_push_serverchan(ok_n, fail_n + dead_n)):
+        mark_pushed()
 
 
 if __name__ == '__main__':
